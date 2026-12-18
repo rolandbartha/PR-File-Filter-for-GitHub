@@ -1,0 +1,15 @@
+{
+  "manifest_version": 3,
+  "name": "GitHub PR File Filter",
+  "version": "1.0.0",
+  "description": "Hides noisy files (like *.spec.ts) on GitHub pull request pages. Add your own filters.",
+  "permissions": ["storage"],
+  "action": { "default_popup": "popup.html", "default_title": "PR File Filter" },
+  "content_scripts": [
+    {
+      "matches": ["https://github.com/*"],
+      "js": ["shared.js", "content.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}
