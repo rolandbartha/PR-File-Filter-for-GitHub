@@ -8,6 +8,7 @@
   "content_scripts": [
     {
       "matches": ["https://github.com/*"],
+      "css": ["hide.css"],
       "js": ["shared.js", "content.js"],
       "run_at": "document_idle"
     }

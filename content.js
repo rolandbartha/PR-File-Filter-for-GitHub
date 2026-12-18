@@ -261,9 +261,6 @@
   }
 
   chrome.storage.onChanged.addListener(load);
-  const style = document.createElement("style");
-  style.textContent = `[${HIDE_ATTR}] { display: none !important; }`;
-  document.documentElement.appendChild(style);
   const isOurs = (n) => n.id === "prfilter-pill";
   new MutationObserver((muts) => {
     // Nothing to do off PR pages (unless we still need to clean up after leaving one)

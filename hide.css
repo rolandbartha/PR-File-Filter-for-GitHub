@@ -1,0 +1,2 @@
+/* Injected by the manifest so Chrome removes it when the extension is disabled or reloaded. */
+[data-prfilter-hidden] { display: none !important; }
