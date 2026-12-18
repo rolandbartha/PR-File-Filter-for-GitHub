@@ -3,7 +3,14 @@
   let regexes = [];
   let showAll = false; // temporary override via the pill
   let timer = null;
+  let pendingSince = 0;     // when the current burst of changes began
+  let settingsVersion = 0;  // bumped whenever filters change
+  let lastSig = "";         // page signature at the end of the previous apply()
+  let needsCleanup = false; // we hid something/showed the pill, so leaving a PR page needs one more pass
+  const matchCache = new Map(); // path -> boolean, cleared when filters change
 
+  const DEBOUNCE_MS = 150;
+  const MAX_WAIT_MS = 400;  // under constant DOM churn, still run at least this often
   const HIDE_ATTR = "data-prfilter-hidden";
   const MAX_WRAPPER_CHILDREN = 3; // a one-file wrapper is header + body; a list has many
 
@@ -16,10 +23,30 @@
       .filter((f) => f.enabled)
       .map((f) => patternToRegex(f.pattern))
       .filter(Boolean);
+    matchCache.clear();
+    settingsVersion++;
   }
 
   function matches(path) {
-    return regexes.some((r) => r.test(path));
+    let hit = matchCache.get(path);
+    if (hit === undefined) {
+      hit = regexes.some((r) => r.test(path));
+      if (matchCache.size > 5000) matchCache.clear();
+      matchCache.set(path, hit);
+    }
+    return hit;
+  }
+
+  // Cheap fingerprint of the page; if it hasn't changed since the last pass there is nothing to redo.
+  function pageSignature() {
+    return [
+      location.pathname,
+      settingsVersion,
+      showAll,
+      document.querySelectorAll('[id^="diff-"]').length,
+      document.querySelectorAll('li[role="treeitem"], li[data-tree-entry-type]').length,
+      document.querySelectorAll(`[${HIDE_ATTR}]`).length // detects GitHub re-rendering away our marker
+    ].join("|");
   }
 
   // Find every file block on the page along with its path.
@@ -128,6 +155,8 @@
   }
 
   function apply() {
+    if (!isPrPage() && !needsCleanup) return;
+    if (pageSignature() === lastSig) return;
     const filtering = isPrPage() && settings.enabled && regexes.length > 0;
     const active = filtering && !showAll; // showAll only suspends hiding; counting continues
     const toHide = new Set();
@@ -183,12 +212,21 @@
     });
     toHide.forEach((el) => setHidden(el, true));
     updatePill(filtering ? count : 0);
+    needsCleanup = filtering;
+    lastSig = pageSignature();
   }
 
   function schedule() {
-    // Debounce: GitHub mutates the DOM constantly while loading/scrolling diffs
+    // Debounce bursts of DOM changes, but cap the delay so filtered files don't
+    // linger on screen while GitHub keeps loading more diffs.
+    const now = Date.now();
+    if (!pendingSince) pendingSince = now;
     clearTimeout(timer);
-    timer = setTimeout(apply, 250);
+    const wait = Math.max(0, Math.min(DEBOUNCE_MS, MAX_WAIT_MS - (now - pendingSince)));
+    timer = setTimeout(() => {
+      pendingSince = 0;
+      apply();
+    }, wait);
   }
 
   function updatePill(count) {
@@ -226,10 +264,17 @@
   const style = document.createElement("style");
   style.textContent = `[${HIDE_ATTR}] { display: none !important; }`;
   document.documentElement.appendChild(style);
+  const isOurs = (n) => n.id === "prfilter-pill";
   new MutationObserver((muts) => {
-    // Ignore our own pill being added/removed
-    if (muts.every((m) => m.target.id === "prfilter-pill" || [...m.addedNodes, ...m.removedNodes].every((n) => n.id === "prfilter-pill"))) return;
-    schedule();
+    // Nothing to do off PR pages (unless we still need to clean up after leaving one)
+    if (!needsCleanup && !isPrPage()) return;
+    for (const m of muts) {
+      if (m.target.id === "prfilter-pill") continue;
+      let ours = m.addedNodes.length + m.removedNodes.length > 0;
+      for (const n of m.addedNodes) if (!isOurs(n)) { ours = false; break; }
+      if (ours) for (const n of m.removedNodes) if (!isOurs(n)) { ours = false; break; }
+      if (!ours) return schedule(); // first real change is enough
+    }
   }).observe(document.documentElement, { childList: true, subtree: true });
   document.addEventListener("turbo:render", schedule);
   window.addEventListener("popstate", schedule);
