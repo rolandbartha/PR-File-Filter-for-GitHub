@@ -37,6 +37,12 @@ document.getElementById("add").onsubmit = (e) => {
   e.preventDefault();
   const input = document.getElementById("pattern");
   const pattern = input.value.trim();
+  const msg = document.getElementById("msg");
+  msg.textContent = "";
+  if (isTooBroad(pattern)) {
+    msg.textContent = "That pattern would hide every file. Be more specific.";
+    return;
+  }
   if (pattern && !settings.filters.some((f) => f.pattern === pattern)) {
     settings.filters.push({ pattern, enabled: true });
     save();
@@ -44,4 +50,11 @@ document.getElementById("add").onsubmit = (e) => {
   input.value = "";
 };
 
-chrome.storage.sync.get(DEFAULTS, (s) => { settings = s; render(); });
+// Don't allow edits until stored settings are loaded (would overwrite them with defaults)
+const controls = document.querySelectorAll("#enabled, #pattern, #add button");
+controls.forEach((c) => (c.disabled = true));
+chrome.storage.sync.get(DEFAULTS, (s) => {
+  settings = s;
+  controls.forEach((c) => (c.disabled = false));
+  render();
+});

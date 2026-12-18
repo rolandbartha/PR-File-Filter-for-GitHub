@@ -14,6 +14,7 @@
     <input id="pattern" placeholder="e.g. *.snap, **/__mocks__/**, package-lock.json" autocomplete="off">
     <button type="submit">Add</button>
   </form>
+  <p id="msg" class="err"></p>
   <p class="hint">Patterns: <code>*</code> any chars in a name, <code>**</code> across folders. No <code>/</code> = matches file name anywhere. No wildcard = substring of path. End with <code>/</code> to filter a folder, e.g. <code>__mocks__/</code>.</p>
   <script src="shared.js"></script>
   <script src="popup.js"></script>

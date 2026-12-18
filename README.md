@@ -1,4 +1,4 @@
-# GitHub PR File Filter
+# PR File Filter for GitHub
 
 A Chrome extension that hides noisy files and folders on GitHub pull request pages (diffs and the file tree). `*.spec.ts` is filtered by default, and you can add your own filters.
 

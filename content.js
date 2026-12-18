@@ -2,12 +2,12 @@
   let settings = DEFAULTS;
   let regexes = [];
   let showAll = false; // temporary override via the pill
-  let hiddenCount = 0;
   let timer = null;
 
   const HIDE_ATTR = "data-prfilter-hidden";
+  const MAX_WRAPPER_CHILDREN = 3; // a one-file wrapper is header + body; a list has many
 
-  function isPrFilesPage() {
+  function isPrPage() {
     return /^\/[^/]+\/[^/]+\/pull\/\d+/.test(location.pathname);
   }
 
@@ -56,6 +56,16 @@
     return out;
   }
 
+  // Text of a tree row itself, without its nested children (no cloning)
+  function ownLabel(li) {
+    let t = "";
+    for (const n of li.childNodes) {
+      if (n.nodeType === 1 && n.matches("ul, li, [role='group']")) continue;
+      t += n.textContent;
+    }
+    return t.trim();
+  }
+
   // File-tree sidebar entries
   function collectTreeItems() {
     const out = [];
@@ -63,10 +73,7 @@
       .querySelectorAll('li[data-tree-entry-type="file"], li[role="treeitem"]')
       .forEach((li) => {
         if (li.querySelector("li, ul, [role='group']") || li.getAttribute("data-tree-entry-type") === "directory") {
-          // Folder row: label is its own text, without the nested children
-          const clone = li.cloneNode(true);
-          clone.querySelectorAll("ul, [role='group'], li li").forEach((n) => n.remove());
-          const name = clone.textContent.trim();
+          const name = ownLabel(li);
           if (name) out.push({ el: li, path: name + "/", folder: true });
           return;
         }
@@ -77,9 +84,7 @@
         // Build the full path from ancestor folder rows
         let full = name;
         for (let p = li.parentElement && li.parentElement.closest("li"); p; p = p.parentElement && p.parentElement.closest("li")) {
-          const c = p.cloneNode(true);
-          c.querySelectorAll("ul, [role='group'], li li").forEach((n) => n.remove());
-          const seg = c.textContent.trim();
+          const seg = ownLabel(p);
           if (seg) full = seg + "/" + full;
         }
         const hash = (a.getAttribute("href") || "").split("#")[1] || "";
@@ -96,78 +101,88 @@
     }
   }
 
-  // The matched element may be only the file header, with the code diff in a sibling.
-  // Climb to the largest ancestor that still contains just this one file.
-  function wholeFile(el, blocks) {
+  // The matched element may be only the file header, with the code in a sibling.
+  // Climb to a wrapper that is plausibly just this one file. Wrappers with many
+  // children are file lists (GitHub lazy-loads more files into them): never hide those.
+  function climbToFile(el, isOtherFile) {
     let cur = el;
-    for (let i = 0; i < 4; i++) {
-      const p = cur.parentElement;
-      if (!p || p === document.body || p.matches("main, #files, [role='main'], form")) break;
-      if (p.querySelector("[role='tree'], [role='treeitem']")) break;
-      const inside = blocks.filter((b) => p.contains(b.el)).length;
-      if (inside !== 1) break;
-      cur = p;
-    }
-    return cur;
-  }
-
-  // The element with id="diff-<hash>" may be just an anchor/header; if a following
-  // sibling holds the code, hide up to the next file's anchor as well.
-  function panelRoot(panel) {
-    if (panel.querySelector(".diff-table, table, [class*='diff-'], [data-hunk], .blob-code, [class*='DiffLine']")) return panel;
-    // Looks like a bare header: climb to the wrapper holding only this file
-    let cur = panel;
     for (let i = 0; i < 3; i++) {
       const p = cur.parentElement;
       if (!p || p === document.body || p.matches("main, #files, [role='main'], form")) break;
-      const others = p.querySelectorAll('[id^="diff-"]');
-      if (others.length > 1) break;
+      if (p.children.length > MAX_WRAPPER_CHILDREN) break;
+      if (p.querySelector("[role='tree'], [role='treeitem']")) break;
+      if (isOtherFile(p)) break;
       cur = p;
     }
     return cur;
   }
 
-  function apply() {
-    if (!isPrFilesPage()) return updatePill(0);
+  function wholeFile(el, blocks) {
+    return climbToFile(el, (p) => blocks.filter((b) => p.contains(b.el)).length !== 1);
+  }
 
-    const active = settings.enabled && !showAll && regexes.length > 0;
-    const blocks = collectFileBlocks();
-    let count = 0;
+  function panelRoot(panel) {
+    // Already contains the code: hide just this element
+    if (panel.querySelector("table, [data-hunk], .blob-code, [class*='DiffLine'], [class*='diff-table']")) return panel;
+    return climbToFile(panel, (p) => p.querySelectorAll('[id^="diff-"]').length > 1);
+  }
+
+  function apply() {
+    const filtering = isPrPage() && settings.enabled && regexes.length > 0;
+    const active = filtering && !showAll; // showAll only suspends hiding; counting continues
     const toHide = new Set();
-    const matchedIds = new Set();
-    for (const { el, path } of blocks) {
-      if (!(settings.enabled && regexes.length && matches(path))) continue;
-      count++;
-      if (active) toHide.add(wholeFile(el, blocks));
-    }
-    if (active) {
+
+    let count = 0;
+    if (filtering) {
+      const blocks = collectFileBlocks();
+      const matchedIds = new Set();
+      for (const { el, path } of blocks) {
+        if (!matches(path)) continue;
+        count++;
+        if (active) toHide.add(wholeFile(el, blocks));
+      }
+
       const tree = collectTreeItems();
-      for (const { el, path, fullPath, diffId, folder } of tree) {
-        if (!(matches(path) || (fullPath && matches(fullPath)))) continue;
-        toHide.add(el); // files by name, folders by "name/"
-        // Remove the file's diff panel too, found via the tree link's #diff-<hash>
-        const panel = diffId && document.getElementById(diffId);
-        if (panel) {
-          toHide.add(panelRoot(panel));
-          matchedIds.add(diffId);
+      const folders = [];
+      const leavesOf = new Map(); // folder row -> its file rows
+      for (const t of tree) {
+        if (t.folder) { folders.push(t); leavesOf.set(t.el, []); }
+      }
+      for (const t of tree) {
+        if (t.folder) continue;
+        for (let p = t.el.parentElement && t.el.parentElement.closest("li"); p; p = p.parentElement && p.parentElement.closest("li")) {
+          if (leavesOf.has(p)) leavesOf.get(p).push(t);
+        }
+        if (!(matches(t.path) || (t.fullPath && matches(t.fullPath)))) continue;
+        t.matched = true;
+        if (t.diffId) matchedIds.add(t.diffId);
+        if (!active) continue;
+        toHide.add(t.el);
+        const panel = t.diffId && document.getElementById(t.diffId);
+        if (panel) toHide.add(panelRoot(panel));
+      }
+      count = Math.max(count, matchedIds.size);
+
+      if (active) {
+        // Folder rows matched by name, and folders whose files are all hidden
+        const hiddenWithin = (el) => {
+          for (let n = el; n; n = n.parentElement) if (toHide.has(n)) return true;
+          return false;
+        };
+        for (const f of folders) if (matches(f.path)) toHide.add(f.el);
+        for (const f of folders.slice().reverse()) {
+          const leaves = leavesOf.get(f.el);
+          if (leaves.length && leaves.every((t) => hiddenWithin(t.el))) toHide.add(f.el);
         }
       }
-      // Also hide folders whose files are all hidden
-      const hiddenWithin = (el) => toHide.has(el) || [...toHide].some((h) => h.contains(el));
-      for (const { el, folder } of tree) {
-        if (!folder || toHide.has(el)) continue;
-        const leaves = tree.filter((t) => !t.folder && el.contains(t.el));
-        if (leaves.length && leaves.every((t) => hiddenWithin(t.el))) toHide.add(el);
-      }
     }
+
     // Un-hide anything we hid earlier that should now be visible
     document.querySelectorAll(`[${HIDE_ATTR}]`).forEach((el) => {
       if (!toHide.has(el)) setHidden(el, false);
     });
     toHide.forEach((el) => setHidden(el, true));
-    count = Math.max(count, matchedIds.size);
-    hiddenCount = count;
-    updatePill(count);
+    updatePill(filtering ? count : 0);
   }
 
   function schedule() {
@@ -178,7 +193,7 @@
 
   function updatePill(count) {
     let pill = document.getElementById("prfilter-pill");
-    if (!count || !isPrFilesPage()) {
+    if (!count) {
       pill?.remove();
       return;
     }

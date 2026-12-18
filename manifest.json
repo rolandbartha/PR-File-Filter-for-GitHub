@@ -1,6 +1,6 @@
 {
   "manifest_version": 3,
-  "name": "GitHub PR File Filter",
+  "name": "PR File Filter for GitHub",
   "version": "1.0.0",
   "description": "Hides noisy files (like *.spec.ts) on GitHub pull request pages. Add your own filters.",
   "permissions": ["storage"],
